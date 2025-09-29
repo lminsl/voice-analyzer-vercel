@@ -1,0 +1,3077 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Voice Recording Analysis Dashboard</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+        // API Configuration - update this URL when deploying to Vercel
+        const API_BASE_URL = window.location.origin; // Use same domain for Vercel deployment
+        // For development: const API_BASE_URL = 'http://localhost:3000';
+
+        // Authentication check
+        function checkAuthentication() {
+            const token = localStorage.getItem('voice_analyzer_token');
+            if (!token) {
+                window.location.href = '/login.html';
+                return false;
+            }
+
+            // Verify token is still valid
+            fetch(`${API_BASE_URL}/api/auth/verify`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({ token })
+            })
+            .then(response => response.json())
+            .then(data => {
+                if (!data.valid) {
+                    localStorage.removeItem('voice_analyzer_token');
+                    localStorage.removeItem('voice_analyzer_email');
+                    window.location.href = '/login.html';
+                }
+            })
+            .catch(() => {
+                // If verification fails, redirect to login
+                window.location.href = '/login.html';
+            });
+
+            return true;
+        }
+
+        // Add auth header to all API requests
+        function authenticatedFetch(url, options = {}) {
+            const token = localStorage.getItem('voice_analyzer_token');
+            const headers = {
+                ...options.headers,
+                'Authorization': `Bearer ${token}`,
+                'Content-Type': 'application/json'
+            };
+            return fetch(url, { ...options, headers });
+        }
+
+        // Check authentication on page load
+        document.addEventListener('DOMContentLoaded', () => {
+            if (!checkAuthentication()) return;
+
+            // Add logout functionality
+            const header = document.querySelector('.header');
+            if (header) {
+                const logoutButton = document.createElement('button');
+                logoutButton.innerHTML = '🚪 Logout';
+                logoutButton.style.cssText = `
+                    position: absolute;
+                    top: 1rem;
+                    right: 2rem;
+                    background: rgba(255,255,255,0.2);
+                    border: 1px solid rgba(255,255,255,0.3);
+                    color: white;
+                    padding: 0.5rem 1rem;
+                    border-radius: 6px;
+                    cursor: pointer;
+                    font-size: 0.9rem;
+                `;
+                logoutButton.onclick = () => {
+                    localStorage.removeItem('voice_analyzer_token');
+                    localStorage.removeItem('voice_analyzer_email');
+                    window.location.href = '/login.html';
+                };
+                header.style.position = 'relative';
+                header.appendChild(logoutButton);
+            }
+        });
+    </script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            line-height: 1.6;
+            color: #333;
+            background-color: #fafafa;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            display: grid;
+            grid-template-columns: 280px 1fr;
+            min-height: 100vh;
+        }
+
+        /* Header */
+        .header {
+            grid-column: 1 / -1;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 1rem 2rem;
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .header h1 {
+            font-size: 1.5rem;
+            font-weight: 600;
+            margin-bottom: 0.5rem;
+        }
+
+        .header-stats {
+            display: flex;
+            gap: 2rem;
+            font-size: 0.9rem;
+            opacity: 0.9;
+        }
+
+        /* Sidebar */
+        .sidebar {
+            background: white;
+            border-right: 1px solid #e5e5e5;
+            padding: 1.5rem;
+            overflow-y: auto;
+            position: sticky;
+            top: 140px;
+            height: calc(100vh - 140px);
+        }
+
+        .sidebar h3 {
+            font-size: 0.9rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            color: #666;
+            margin-bottom: 0.5rem;
+        }
+
+        .sidebar ul {
+            list-style: none;
+            margin-bottom: 2rem;
+        }
+
+        .sidebar li {
+            margin-bottom: 0.25rem;
+        }
+
+        .sidebar a {
+            display: block;
+            padding: 0.5rem 0.75rem;
+            color: #555;
+            text-decoration: none;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
+        }
+
+        .sidebar a:hover, .sidebar a.active {
+            background: #f0f4ff;
+            color: #667eea;
+        }
+
+        /* Main Content */
+        .main-content {
+            padding: 2rem;
+            overflow: auto;
+        }
+
+        /* Search Bar */
+        .search-container {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            margin-bottom: 2rem;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: 0.75rem 1rem;
+            border: 2px solid #e5e5e5;
+            border-radius: 8px;
+            font-size: 1rem;
+            transition: border-color 0.2s ease;
+        }
+
+        .search-input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .search-filters {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .filter-select {
+            padding: 0.5rem 0.75rem;
+            border: 2px solid #e5e5e5;
+            border-radius: 6px;
+            background: white;
+            font-size: 0.9rem;
+        }
+
+        .copy-button {
+            padding: 0.5rem 1rem;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            position: relative;
+        }
+
+        .copy-button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 12px rgba(102, 126, 234, 0.3);
+        }
+
+        .copy-button:active {
+            transform: translateY(0);
+            box-shadow: 0 2px 6px rgba(102, 126, 234, 0.2);
+        }
+
+        .copy-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        .copy-button.loading::after {
+            content: '';
+            width: 16px;
+            height: 16px;
+            border: 2px solid rgba(255,255,255,0.3);
+            border-top-color: white;
+            border-radius: 50%;
+            display: inline-block;
+            margin-left: 8px;
+            animation: spin 1s linear infinite;
+        }
+
+        @keyframes spin {
+            to { transform: rotate(360deg); }
+        }
+
+        /* Cards */
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            border: 1px solid #f0f0f0;
+            transition: all 0.2s ease;
+            cursor: pointer;
+        }
+
+        .card:hover {
+            box-shadow: 0 4px 16px rgba(0,0,0,0.1);
+            transform: translateY(-2px);
+        }
+
+        .card-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(350px, 1fr));
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: between;
+            align-items: flex-start;
+            margin-bottom: 1rem;
+        }
+
+        .card-title {
+            font-size: 1.1rem;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 0.25rem;
+        }
+
+        .card-date {
+            font-size: 0.85rem;
+            color: #666;
+        }
+
+        .card-summary {
+            color: #555;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            margin-bottom: 1rem;
+        }
+
+        .card-meta {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.8rem;
+            color: #666;
+            padding-top: 0.75rem;
+            border-top: 1px solid #f0f0f0;
+        }
+
+        /* Detail View */
+        .detail-view {
+            display: none;
+        }
+
+        .detail-header {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            margin-bottom: 2rem;
+        }
+
+        .detail-title {
+            font-size: 1.5rem;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 0.5rem;
+        }
+
+        .detail-meta {
+            display: flex;
+            gap: 2rem;
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .detail-content {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+        }
+
+        .detail-section {
+            margin-bottom: 2rem;
+            padding-bottom: 2rem;
+            border-bottom: 1px solid #f0f0f0;
+        }
+
+        .detail-section:last-child {
+            border-bottom: none;
+        }
+
+        /* Prompt Editor Styles */
+        .prompt-editor-container {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            margin-bottom: 2rem;
+        }
+
+        .prompt-editor-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .prompt-editor-title {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .prompt-editor {
+            width: 100%;
+            min-height: 400px;
+            padding: 1rem;
+            border: 2px solid #e5e5e5;
+            border-radius: 8px;
+            font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+            font-size: 0.9rem;
+            line-height: 1.5;
+            resize: vertical;
+            transition: border-color 0.2s ease;
+        }
+
+        .prompt-editor:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .prompt-editor-controls {
+            display: flex;
+            gap: 1rem;
+            margin-top: 1rem;
+            align-items: center;
+        }
+
+        .char-count {
+            color: #666;
+            font-size: 0.85rem;
+        }
+
+        .btn-reanalyze {
+            background: #28a745;
+        }
+
+        .btn-reanalyze:hover {
+            background: #218838;
+        }
+
+        .btn-reset {
+            background: #6c757d;
+        }
+
+        .btn-reset:hover {
+            background: #5a6268;
+        }
+
+        /* Analysis History Styles */
+        .analysis-history {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            margin-bottom: 2rem;
+        }
+
+        .analysis-history-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 1rem;
+            border: 1px solid #e5e5e5;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            transition: all 0.2s ease;
+        }
+
+        .analysis-history-item:hover {
+            background: #f8f9ff;
+            border-color: #667eea;
+        }
+
+        .analysis-history-item:last-child {
+            margin-bottom: 0;
+        }
+
+        .analysis-info {
+            flex: 1;
+        }
+
+        .analysis-type {
+            font-weight: 600;
+            color: #333;
+        }
+
+        .analysis-type.custom {
+            color: #28a745;
+        }
+
+        .analysis-meta {
+            font-size: 0.85rem;
+            color: #666;
+            margin-top: 0.25rem;
+        }
+
+        .analysis-actions {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .btn-small {
+            padding: 0.25rem 0.5rem;
+            font-size: 0.8rem;
+            border-radius: 4px;
+        }
+
+        /* Processing Status */
+        .processing-status {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 8px;
+            padding: 1rem;
+            margin: 1rem 0;
+            display: none;
+        }
+
+        .processing-status.show {
+            display: block;
+        }
+
+        .processing-status.success {
+            background: #d4edda;
+            border-color: #c3e6cb;
+            color: #155724;
+        }
+
+        .processing-status.error {
+            background: #f8d7da;
+            border-color: #f5c6cb;
+            color: #721c24;
+        }
+
+        .spinner {
+            display: inline-block;
+            width: 16px;
+            height: 16px;
+            border: 2px solid #f3f3f3;
+            border-top: 2px solid #667eea;
+            border-radius: 50%;
+            animation: spin 1s linear infinite;
+            margin-right: 0.5rem;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .detail-section h3 {
+            font-size: 1.2rem;
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 1rem;
+        }
+
+        .detail-section p, .detail-section ul {
+            color: #555;
+            line-height: 1.7;
+        }
+
+        /* Aggregation View */
+        .aggregation-view {
+            display: none;
+        }
+
+        .aggregation-header {
+            background: white;
+            padding: 2rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            margin-bottom: 2rem;
+        }
+
+        .aggregation-items {
+            display: flex;
+            flex-direction: column;
+            gap: 1.5rem;
+        }
+
+        .aggregation-item {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+            border-left: 4px solid #667eea;
+        }
+
+        .aggregation-item-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 1rem;
+        }
+
+        .aggregation-item-date {
+            font-size: 0.85rem;
+            color: #666;
+            background: #f8f9ff;
+            padding: 0.25rem 0.5rem;
+            border-radius: 4px;
+        }
+
+        .aggregation-item-content {
+            color: #555;
+            line-height: 1.6;
+        }
+
+        /* Navigation */
+        .breadcrumb {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            margin-bottom: 1.5rem;
+            font-size: 0.9rem;
+        }
+
+        .breadcrumb a {
+            color: #667eea;
+            text-decoration: none;
+        }
+
+        .breadcrumb a:hover {
+            text-decoration: underline;
+        }
+
+        .breadcrumb span {
+            color: #999;
+        }
+
+        /* Loading State */
+        .loading {
+            text-align: center;
+            padding: 3rem;
+            color: #666;
+        }
+
+        .loading-spinner {
+            border: 3px solid #f3f3f3;
+            border-top: 3px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 1rem;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        /* Analytics Styles */
+        .analytics-header {
+            text-align: center;
+            margin-bottom: 2rem;
+        }
+
+        .analytics-controls {
+            display: flex;
+            justify-content: center;
+            gap: 2rem;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+        }
+
+        .analytics-filters {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 1.5rem;
+            margin-bottom: 2rem;
+            padding: 1rem;
+            background: white;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            flex-wrap: wrap;
+        }
+
+        .date-filter {
+            display: flex;
+            flex-direction: column;
+            gap: 0.3rem;
+        }
+
+        .date-filter label {
+            font-size: 0.9rem;
+            font-weight: 500;
+            color: #555;
+        }
+
+        .date-filter input[type="date"] {
+            padding: 0.5rem;
+            border: 1px solid #ddd;
+            border-radius: 5px;
+            font-size: 0.9rem;
+            background: white;
+        }
+
+        .date-filter input[type="date"]:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
+        }
+
+        .filter-actions {
+            display: flex;
+            align-items: flex-end;
+        }
+
+        .view-toggle, .chart-type-toggle {
+            display: flex;
+            gap: 0.5rem;
+        }
+
+        .toggle-btn {
+            padding: 0.5rem 1rem;
+            border: 1px solid #ddd;
+            background: white;
+            border-radius: 5px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .toggle-btn:hover {
+            background: #f8f9fa;
+        }
+
+        .toggle-btn.active {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .analytics-content {
+            display: flex;
+            flex-direction: column;
+            gap: 2rem;
+        }
+
+        .chart-section {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .chart-section h2 {
+            margin-bottom: 1rem;
+            color: #333;
+            font-size: 1.2rem;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 400px;
+            width: 100%;
+        }
+
+        .chart-section canvas {
+            max-height: 400px !important;
+        }
+
+        .analytics-details {
+            background: white;
+            padding: 1.5rem;
+            border-radius: 10px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .habit-item, .commandment-item {
+            margin-bottom: 1rem;
+            padding: 1rem;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border-left: 4px solid #667eea;
+        }
+
+        .habit-title, .commandment-title {
+            font-weight: 600;
+            color: #333;
+            margin-bottom: 0.5rem;
+        }
+
+        .violation-count {
+            font-size: 0.9rem;
+            color: #666;
+            margin-bottom: 0.5rem;
+        }
+
+        .instances-list {
+            font-size: 0.85rem;
+            color: #777;
+        }
+
+        .instance-item {
+            margin-bottom: 0.3rem;
+            padding: 0.3rem;
+            background: white;
+            border-radius: 4px;
+        }
+
+        @media (max-width: 768px) {
+            .analytics-controls {
+                flex-direction: column;
+                align-items: center;
+            }
+
+            .chart-section canvas {
+                max-width: 100%;
+                height: auto !important;
+            }
+        }
+
+        /* Error State */
+        .error {
+            text-align: center;
+            padding: 3rem;
+            color: #dc3545;
+            background: #fff5f5;
+            border-radius: 12px;
+            margin: 1rem 0;
+        }
+
+        /* Responsive Design */
+        @media (max-width: 768px) {
+            .container {
+                grid-template-columns: 1fr;
+            }
+            
+            .sidebar {
+                display: none;
+            }
+            
+            .search-filters {
+                flex-direction: column;
+            }
+            
+            .card-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+
+        /* Utility Classes */
+        .hidden {
+            display: none !important;
+        }
+
+        .highlight {
+            background-color: #fff3cd;
+            padding: 0.1em 0.2em;
+            border-radius: 3px;
+        }
+
+        .btn {
+            display: inline-block;
+            padding: 0.5rem 1rem;
+            background: #667eea;
+            color: white;
+            text-decoration: none;
+            border-radius: 6px;
+            border: none;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: all 0.2s ease;
+        }
+
+        .btn:hover {
+            background: #5a6fd8;
+        }
+
+        .btn-secondary {
+            background: #6c757d;
+        }
+
+        .btn-secondary:hover {
+            background: #5a6268;
+        }
+
+        /* Instance Cards Styling */
+        .instance-container {
+            margin: 1rem 0;
+        }
+
+        .instance-card {
+            background: white;
+            border: 1px solid #e0e0e0;
+            border-radius: 8px;
+            margin-bottom: 1rem;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            overflow: hidden;
+            transition: all 0.2s ease;
+        }
+
+        .instance-card:hover {
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+            border-color: #667eea;
+        }
+
+        .instance-header {
+            background: linear-gradient(135deg, #f8f9fa 0%, #e9ecef 100%);
+            padding: 1rem;
+            cursor: pointer;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #e0e0e0;
+        }
+
+        .instance-header:hover {
+            background: linear-gradient(135deg, #e9ecef 0%, #dee2e6 100%);
+        }
+
+        .instance-title {
+            font-weight: 600;
+            color: #495057;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .instance-meta {
+            font-size: 0.85rem;
+            color: #6c757d;
+            display: flex;
+            gap: 1rem;
+            align-items: center;
+        }
+
+        .instance-expand-icon {
+            transition: transform 0.2s ease;
+            color: #6c757d;
+        }
+
+        .instance-card.expanded .instance-expand-icon {
+            transform: rotate(180deg);
+        }
+
+        .instance-content {
+            max-height: 0;
+            overflow: hidden;
+            transition: max-height 0.3s ease;
+        }
+
+        .instance-card.expanded .instance-content {
+            max-height: 2000px;
+        }
+
+        .instance-details {
+            padding: 1.5rem;
+        }
+
+        .instance-section {
+            margin-bottom: 1.5rem;
+        }
+
+        .instance-section:last-child {
+            margin-bottom: 0;
+        }
+
+        .instance-section-title {
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: #495057;
+            margin-bottom: 0.5rem;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+        }
+
+        .instance-section-content {
+            background: #f8f9fa;
+            padding: 1rem;
+            border-radius: 6px;
+            border-left: 4px solid #667eea;
+            line-height: 1.6;
+        }
+
+        .context-quote {
+            background: #fff3cd;
+            border-left: 4px solid #ffc107;
+            padding: 1rem;
+            margin: 0.5rem 0;
+            border-radius: 6px;
+            font-style: italic;
+        }
+
+        .habit-tag, .commandment-tag {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 0.25rem 0.5rem;
+            border-radius: 12px;
+            font-size: 0.75rem;
+            margin: 0.2rem 0.2rem 0.2rem 0;
+        }
+
+        .commandment-tag {
+            background: #28a745;
+        }
+
+        .instance-time-badge {
+            background: #17a2b8;
+            color: white;
+            padding: 0.2rem 0.5rem;
+            border-radius: 10px;
+            font-size: 0.75rem;
+            font-weight: 500;
+        }
+
+        .instance-number {
+            background: #667eea;
+            color: white;
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.8rem;
+            font-weight: 600;
+        }
+
+        /* Interactive reveal functionality styles */
+        .reveal-button {
+            background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+            color: white;
+            border: none;
+            padding: 6px 12px;
+            border-radius: 15px;
+            font-size: 0.75rem;
+            cursor: pointer;
+            margin-left: auto;
+            transition: all 0.2s ease;
+        }
+
+        .reveal-button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 8px rgba(40, 167, 69, 0.3);
+        }
+
+        .reveal-button:active {
+            transform: translateY(0);
+        }
+
+        .user-input-area {
+            margin: 10px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border: 2px dashed #dee2e6;
+        }
+
+        .user-input {
+            width: 100%;
+            min-height: 80px;
+            padding: 10px;
+            border: 1px solid #ced4da;
+            border-radius: 6px;
+            font-family: inherit;
+            font-size: 0.9rem;
+            resize: vertical;
+            margin-bottom: 10px;
+            transition: border-color 0.2s ease;
+        }
+
+        .user-input:focus {
+            outline: none;
+            border-color: #667eea;
+            box-shadow: 0 0 0 2px rgba(102, 126, 234, 0.2);
+        }
+
+        .show-ai-button {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            font-size: 0.85rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .show-ai-button:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 4px 8px rgba(102, 126, 234, 0.3);
+        }
+
+        .show-ai-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+            box-shadow: none;
+        }
+
+        .ai-content {
+            margin-top: 15px;
+            padding-top: 15px;
+            border-top: 1px solid #e9ecef;
+        }
+
+        .ai-content .instance-section-content {
+            position: relative;
+        }
+
+        .ai-content .instance-section-content::before {
+            content: "AI 제안:";
+            position: absolute;
+            top: -8px;
+            left: 8px;
+            background: #f8f9fa;
+            color: #6c757d;
+            font-size: 0.7rem;
+            font-weight: 600;
+            padding: 0 6px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        /* Editable habit tags styles */
+        .habit-tags-container {
+            position: relative;
+            min-height: 40px;
+            border: 1px dashed transparent;
+            padding: 8px;
+            border-radius: 6px;
+            transition: all 0.2s ease;
+        }
+
+        .habit-tags-container:hover {
+            border-color: #dee2e6;
+            background: #f8f9fa;
+        }
+
+        .habit-tags-container.editing {
+            border-color: #667eea;
+            background: #f8f9fa;
+        }
+
+        .habit-tag {
+            display: inline-block;
+            background: #667eea;
+            color: white;
+            padding: 4px 12px 4px 8px;
+            border-radius: 15px;
+            font-size: 0.75rem;
+            margin: 2px 4px 2px 0;
+            position: relative;
+            cursor: default;
+            transition: all 0.2s ease;
+            max-width: 300px;
+            word-break: break-word;
+        }
+
+        .habit-tag.editable {
+            cursor: pointer;
+            padding-right: 25px;
+        }
+
+        .habit-tag.editable:hover {
+            background: #5a6fd8;
+            transform: translateY(-1px);
+        }
+
+        .habit-tag .remove-btn {
+            position: absolute;
+            right: 4px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(255, 255, 255, 0.3);
+            color: white;
+            border: none;
+            width: 16px;
+            height: 16px;
+            border-radius: 50%;
+            font-size: 10px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0.7;
+            transition: all 0.2s ease;
+        }
+
+        .habit-tag .remove-btn:hover {
+            opacity: 1;
+            background: rgba(255, 255, 255, 0.4);
+            transform: translateY(-50%) scale(1.1);
+        }
+
+        .add-habit-btn {
+            display: inline-block;
+            background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+            color: white;
+            border: none;
+            padding: 4px 12px;
+            border-radius: 15px;
+            font-size: 0.75rem;
+            cursor: pointer;
+            margin: 2px 4px 2px 0;
+            transition: all 0.2s ease;
+        }
+
+        .add-habit-btn:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 2px 4px rgba(40, 167, 69, 0.3);
+        }
+
+        .habit-input {
+            display: none;
+            width: 200px;
+            padding: 4px 8px;
+            border: 1px solid #667eea;
+            border-radius: 15px;
+            font-size: 0.75rem;
+            margin: 2px 4px 2px 0;
+            outline: none;
+        }
+
+        .habit-input.visible {
+            display: inline-block;
+        }
+
+        .habit-edit-controls {
+            display: inline-block;
+            margin-left: 8px;
+            opacity: 0;
+            transition: opacity 0.2s ease;
+        }
+
+        .habit-tags-container:hover .habit-edit-controls,
+        .habit-tags-container.editing .habit-edit-controls {
+            opacity: 1;
+        }
+
+        .edit-habits-btn {
+            background: #6c757d;
+            color: white;
+            border: none;
+            padding: 2px 8px;
+            border-radius: 12px;
+            font-size: 0.65rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+        }
+
+        .edit-habits-btn:hover {
+            background: #495057;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <header class="header">
+            <h1>Voice Recording Analysis Dashboard</h1>
+            <div class="header-stats">
+                <span>Total Recordings: <span id="total-recordings">0</span></span>
+                <span>Date Range: <span id="date-range">Loading...</span></span>
+                <span>Latest: <span id="latest-recording">Loading...</span></span>
+            </div>
+        </header>
+
+        <aside class="sidebar">
+            <h3>Navigation</h3>
+            <ul>
+                <li><a href="#" onclick="showDashboard()" class="nav-link active">Dashboard</a></li>
+                <li><a href="#" onclick="showAnalytics()" class="nav-link">습관 & 계명 분석</a></li>
+            </ul>
+
+            <h3>Section Aggregations</h3>
+            <ul>
+                <li><a href="#" onclick="showAggregation('간략한 요약')" class="nav-link">간략한 요약</a></li>
+                <li><a href="#" onclick="showAggregation('핵심 아이디어')" class="nav-link">핵심 아이디어</a></li>
+                <li><a href="#" onclick="showAggregation('드러난 고쳐야 할 습관')" class="nav-link">고쳐야 할 습관</a></li>
+                <li><a href="#" onclick="showAggregation('위반한 계명')" class="nav-link">위반한 계명</a></li>
+                <li><a href="#" onclick="showAggregation('잘 실천한 습관 및 계명')" class="nav-link">잘 실천한 습관</a></li>
+                <li><a href="#" onclick="showAggregation('성찰할 점')" class="nav-link">성찰할 점</a></li>
+                <li><a href="#" onclick="showAggregation('타산지석: 남에게서 배울 수 있는 사고 습관')" class="nav-link">타산지석</a></li>
+                <li><a href="#" onclick="showAggregation('TODO 리스트')" class="nav-link">TODO 리스트</a></li>
+                <li><a href="#" onclick="showAggregation('추가할 습관 및 계명')" class="nav-link">새로운 습관/계명</a></li>
+                <li><a href="#" onclick="showAggregation('ADHD 코치에게 공유할 만한 힌트')" class="nav-link">ADHD 힌트</a></li>
+                <li><a href="#" onclick="showAggregation('발견된 패턴 및 기타 도움이 될 만한 사항')" class="nav-link">패턴 & 인사이트</a></li>
+                <li><a href="#" onclick="showAggregation('향후 분석 모델에 대한 참고사항')" class="nav-link">향후 분석 모델</a></li>
+                <li><a href="#" onclick="showAggregation('전체 대화 내용')" class="nav-link">전체 대화 내용</a></li>
+            </ul>
+        </aside>
+
+        <main class="main-content">
+            <!-- Dashboard View -->
+            <div id="dashboard-view">
+                <div class="search-container">
+                    <input type="text" id="search-input" class="search-input" placeholder="Search across all recordings and content...">
+                    <div class="search-filters">
+                        <select id="section-filter" class="filter-select">
+                            <option value="">All Sections</option>
+                            <option value="간략한 요약">간략한 요약</option>
+                            <option value="핵심 아이디어">핵심 아이디어</option>
+                            <option value="드러난 고쳐야 할 습관">고쳐야 할 습관</option>
+                            <option value="위반한 계명">위반한 계명</option>
+                            <option value="잘 실천한 습관 및 계명">잘 실천한 습관</option>
+                            <option value="성찰할 점">성찰할 점</option>
+                            <option value="타산지석: 남에게서 배울 수 있는 사고 습관">타산지석</option>
+                            <option value="TODO 리스트">TODO 리스트</option>
+                            <option value="추가할 습관 및 계명">새로운 습관/계명</option>
+                            <option value="ADHD 코치에게 공유할 만한 힌트">ADHD 힌트</option>
+                            <option value="발견된 패턴 및 기타 도움이 될 만한 사항">패턴 & 인사이트</option>
+                            <option value="향후 분석 모델에 대한 참고사항">향후 분석 모델</option>
+                            <option value="전체 대화 내용">전체 대화 내용</option>
+                        </select>
+                        <input type="date" id="date-from" class="filter-select" value="2025-09-03">
+                        <input type="date" id="date-to" class="filter-select">
+                        <button id="split-voice-files-btn" class="copy-button">✂️ Split Long Voice Files</button>
+                    </div>
+                </div>
+
+                <div id="recordings-grid" class="card-grid">
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading recordings...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Detail View -->
+            <div id="detail-view" class="detail-view">
+                <div class="breadcrumb">
+                    <a href="#" onclick="showDashboard()">Dashboard</a>
+                    <span>›</span>
+                    <span id="detail-breadcrumb">Recording Detail</span>
+                </div>
+
+                <div class="detail-header">
+                    <h1 id="detail-title" class="detail-title">Recording Details</h1>
+                    <div id="detail-meta" class="detail-meta">
+                        <span>Date: <span id="detail-date"></span></span>
+                        <span>Time: <span id="detail-time"></span></span>
+                        <span>Duration: <span id="detail-duration"></span></span>
+                        <span>Tokens: <span id="detail-tokens"></span></span>
+                    </div>
+                </div>
+
+                <div id="detail-content" class="detail-content">
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading recording details...
+                    </div>
+                </div>
+
+                <!-- Prompt Editor Section -->
+                <div id="prompt-editor-section" class="prompt-editor-container" style="display: none;">
+                    <div class="prompt-editor-header">
+                        <h3 class="prompt-editor-title">Custom Prompt Editor</h3>
+                        <div class="char-count" id="char-count">0 characters</div>
+                    </div>
+                    <textarea id="prompt-editor" class="prompt-editor" placeholder="Loading original prompt..."></textarea>
+                    <div class="prompt-editor-controls">
+                        <button class="btn btn-secondary btn-reset" onclick="resetPrompt()">Reset to Original</button>
+                        <button class="btn btn-secondary" onclick="savePrompt()">Save Changes</button>
+                        <button class="btn btn-reanalyze" onclick="reanalyzeWithCustomPrompt()" id="reanalyze-btn">Re-analyze with Custom Prompt</button>
+                    </div>
+                    <div id="processing-status" class="processing-status">
+                        <div class="spinner"></div>
+                        <span id="processing-message">Processing your request...</span>
+                    </div>
+                </div>
+
+                <!-- Analysis History Section -->
+                <div id="analysis-history-section" class="analysis-history" style="display: none;">
+                    <h3>Analysis History</h3>
+                    <div id="analysis-history-list">
+                        <div class="loading">
+                            <div class="loading-spinner"></div>
+                            Loading analysis history...
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Aggregation View -->
+            <div id="aggregation-view" class="aggregation-view">
+                <div class="breadcrumb">
+                    <a href="#" onclick="showDashboard()">Dashboard</a>
+                    <span>›</span>
+                    <span id="aggregation-breadcrumb">Aggregation</span>
+                </div>
+
+                <div class="aggregation-header">
+                    <h1 id="aggregation-title" class="detail-title">Section Aggregation</h1>
+                    <p id="aggregation-description">Aggregated content from all recordings</p>
+                </div>
+
+                <div id="aggregation-content" class="aggregation-items">
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading aggregated content...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Analytics View -->
+            <div id="analytics-view" class="view" style="display: none;">
+                <div class="analytics-header">
+                    <h1 class="detail-title">습관 & 계명 분석</h1>
+                    <p>Daily and weekly trends of habit violations and commandment violations</p>
+                </div>
+
+                <div class="analytics-controls">
+                    <div class="view-toggle">
+                        <button id="daily-view-btn" class="toggle-btn active" onclick="switchAnalyticsView('daily')">Daily View</button>
+                        <button id="weekly-view-btn" class="toggle-btn" onclick="switchAnalyticsView('weekly')">Weekly View</button>
+                    </div>
+                    <div class="chart-type-toggle">
+                        <button id="line-chart-btn" class="toggle-btn active" onclick="switchChartType('line')">Line Chart</button>
+                        <button id="bar-chart-btn" class="toggle-btn" onclick="switchChartType('bar')">Bar Chart</button>
+                    </div>
+                </div>
+
+                <div class="analytics-filters">
+                    <div class="date-filter">
+                        <label for="analytics-date-from">Start Date:</label>
+                        <input type="date" id="analytics-date-from" onchange="updateAnalyticsDateFilter()">
+                    </div>
+                    <div class="date-filter">
+                        <label for="analytics-date-to">End Date:</label>
+                        <input type="date" id="analytics-date-to" onchange="updateAnalyticsDateFilter()">
+                    </div>
+                    <div class="filter-actions">
+                        <button class="toggle-btn" onclick="resetAnalyticsDateFilter()">Reset Dates</button>
+                    </div>
+                </div>
+
+                <div class="analytics-content">
+                    <div class="chart-section">
+                        <h2>Top Habit Violations</h2>
+                        <div class="chart-container">
+                            <canvas id="habitsChart"></canvas>
+                        </div>
+                    </div>
+
+                    <div class="chart-section">
+                        <h2>Top Commandment Violations</h2>
+                        <div class="chart-container">
+                            <canvas id="commandmentsChart"></canvas>
+                        </div>
+                    </div>
+
+                    <div id="analytics-details" class="analytics-details">
+                        <div class="loading">
+                            <div class="loading-spinner"></div>
+                            Loading analytics data...
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        // Application state
+        const state = {
+            recordings: [],
+            currentView: 'dashboard',
+            currentRecording: null,
+            currentAggregation: null,
+            searchTerm: '',
+            filteredRecordings: [],
+            originalPrompt: null,
+            currentPrompt: null,
+            analysisHistory: [],
+            audioFiles: []
+        };
+
+        // Section mappings for parsing Korean content
+        const sectionMappings = {
+            '간략한 요약': ['(a) 간략한 요약', '### (a) 간략한 요약'],
+            '핵심 아이디어': ['(b) 핵심 아이디어', '### (b) 핵심 아이디어'],
+            '드러난 고쳐야 할 습관': ['(c) 드러난 고쳐야 할 습관', '### (c) 드러난 고쳐야 할 습관'],
+            '위반한 계명': ['(d) 위반한 계명', '### (d) 위반한 계명'],
+            '잘 실천한 습관 및 계명': ['(e) 잘 실천한 습관 및 계명', '### (e) 잘 실천한 습관 및 계명'],
+            '성찰할 점': ['(f) 성찰할 점', '### (f) 성찰할 점'],
+            '타산지석: 남에게서 배울 수 있는 사고 습관': ['(g) 타산지석', '### (g) 타산지석'],
+            'TODO 리스트': ['(h) TODO 리스트', '### (h) TODO 리스트'],
+            '추가할 습관 및 계명': ['(i) 추가할 만한 습관 및 계명', '### (i) 추가할 만한 습관 및 계명'],
+            'ADHD 코치에게 공유할 만한 힌트': ['(j) ADHD 코치에게 공유할 만한 힌트', '### (j) ADHD 코치에게 공유할 만한 힌트'],
+            '발견된 패턴 및 기타 도움이 될 만한 사항': ['(k) 발견된 패턴 및 기타 도움이 될 만한 사항', '### (k) 발견된 패턴 및 기타 도움이 될 만한 사항'],
+            '향후 분석 모델에 대한 참고사항': ['(l) 향후 분석 모델에 대한 참고사항', '### (l) 향후 분석 모델에 대한 참고사항'],
+            '전체 대화 내용': ['(m) 전체 대화 내용', '### (m) 전체 대화 내용']
+        };
+
+        // Initialize the application
+        async function init() {
+            try {
+                await loadRecordings();
+                setupEventListeners();
+                showDashboard();
+            } catch (error) {
+                console.error('Initialization error:', error);
+                showError('Failed to initialize the application');
+            }
+        }
+
+        // Load recordings from API
+        async function loadRecordings() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/recordings`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                state.recordings = data.recordings || [];
+                
+                // Update UI stats
+                updateStats();
+                
+            } catch (error) {
+                console.error('Error loading recordings:', error);
+                showError('Failed to load recordings. Make sure the API server is running.');
+                throw error;
+            }
+        }
+
+        // Update header statistics
+        function updateStats() {
+            const totalElement = document.getElementById('total-recordings');
+            const dateRangeElement = document.getElementById('date-range');
+            const latestElement = document.getElementById('latest-recording');
+
+            if (state.recordings.length > 0) {
+                totalElement.textContent = state.recordings.length;
+                
+                const dates = state.recordings.map(r => r.date).sort();
+                dateRangeElement.textContent = `${dates[0]} - ${dates[dates.length - 1]}`;
+                
+                const latest = state.recordings.sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
+                latestElement.textContent = `${latest.date} ${latest.time}`;
+            }
+        }
+
+        // Setup event listeners
+        function setupEventListeners() {
+            const searchInput = document.getElementById('search-input');
+            const sectionFilter = document.getElementById('section-filter');
+            const dateFrom = document.getElementById('date-from');
+            const dateTo = document.getElementById('date-to');
+            const copyButton = document.getElementById('copy-voice-memos-btn');
+            const splitButton = document.getElementById('split-voice-files-btn');
+
+            searchInput.addEventListener('input', debounce((e) => {
+                state.searchTerm = e.target.value;
+                if (state.currentView === 'dashboard') {
+                    if (state.searchTerm.trim()) {
+                        performSearch();
+                    } else {
+                        renderRecordings();
+                    }
+                }
+            }, 500));
+
+            sectionFilter.addEventListener('change', renderRecordings);
+            dateFrom.addEventListener('change', renderRecordings);
+            dateTo.addEventListener('change', renderRecordings);
+
+
+            // Split Voice Files button
+            splitButton.addEventListener('click', splitVoiceFiles);
+
+            // Set default date-to to today
+            dateTo.value = new Date().toISOString().split('T')[0];
+        }
+
+
+        // Split Voice Files function
+        async function splitVoiceFiles() {
+            const button = document.getElementById('split-voice-files-btn');
+            const originalText = button.textContent;
+
+            try {
+                // Update button state
+                button.disabled = true;
+                button.classList.add('loading');
+                button.textContent = 'Splitting...';
+
+                // Get parameters (can be customized later)
+                const requestData = {
+                    days: 7,
+                    max_hours: 2.0
+                };
+
+                const response = await fetch(`${API_BASE_URL}/api/split-voice-files`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify(requestData)
+                });
+
+                const result = await response.json();
+
+                if (response.ok && result.success) {
+                    // Success
+                    const processedCount = result.results.files_processed;
+                    const segmentsCreated = result.results.total_segments_created;
+
+                    button.textContent = `✅ Split ${processedCount} files`;
+                    button.style.background = 'linear-gradient(135deg, #28a745 0%, #20c997 100%)';
+
+                    // Show success message
+                    let message = `Successfully processed ${processedCount} voice files!\n`;
+                    if (segmentsCreated > 0) {
+                        message += `Created ${segmentsCreated} segments total.\n\n`;
+                        if (result.results.processed_files.length > 0) {
+                            message += 'Processed files:\n';
+                            result.results.processed_files.slice(0, 3).forEach(file => {
+                                message += `• ${file.original_file} → ${file.segments_created} segments\n`;
+                            });
+                            if (result.results.processed_files.length > 3) {
+                                message += `... and ${result.results.processed_files.length - 3} more files`;
+                            }
+                        }
+                    } else {
+                        message += 'No files needed splitting (all under 2 hours).';
+                    }
+
+                    alert(message);
+
+                    // Refresh recordings if we're on dashboard
+                    if (state.currentView === 'dashboard') {
+                        setTimeout(() => {
+                            loadRecordings();
+                        }, 1000);
+                    }
+                } else {
+                    // Error
+                    button.textContent = '❌ Split Failed';
+                    button.style.background = 'linear-gradient(135deg, #dc3545 0%, #c82333 100%)';
+
+                    let errorMessage = result.error || 'Unknown error';
+                    if (result.results && result.results.errors.length > 0) {
+                        errorMessage += `\n\nSpecific errors:\n`;
+                        result.results.errors.forEach(err => {
+                            errorMessage += `• ${err.file}: ${err.error}\n`;
+                        });
+                    }
+
+                    alert(`Failed to split voice files:\n${errorMessage}`);
+                }
+
+            } catch (error) {
+                console.error('Error splitting voice files:', error);
+                button.textContent = '❌ Split Failed';
+                button.style.background = 'linear-gradient(135deg, #dc3545 0%, #c82333 100%)';
+                alert(`Error splitting voice files:\n${error.message}`);
+            } finally {
+                // Reset button after 3 seconds
+                setTimeout(() => {
+                    button.disabled = false;
+                    button.classList.remove('loading');
+                    button.textContent = originalText;
+                    button.style.background = 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)';
+                }, 3000);
+            }
+        }
+
+        // Show dashboard view
+        function showDashboard() {
+            state.currentView = 'dashboard';
+            document.getElementById('dashboard-view').style.display = 'block';
+            document.getElementById('detail-view').style.display = 'none';
+            document.getElementById('aggregation-view').style.display = 'none';
+            document.getElementById('analytics-view').style.display = 'none';
+
+            updateActiveNavLink('dashboard');
+            renderRecordings();
+        }
+
+        // Show analytics view
+        function showAnalytics() {
+            state.currentView = 'analytics';
+            document.getElementById('dashboard-view').style.display = 'none';
+            document.getElementById('detail-view').style.display = 'none';
+            document.getElementById('aggregation-view').style.display = 'none';
+            document.getElementById('analytics-view').style.display = 'block';
+
+            updateActiveNavLink('analytics');
+            loadAnalyticsData();
+        }
+
+        // Show recording detail view
+        function showDetail(timestamp) {
+            state.currentView = 'detail';
+            state.currentRecording = timestamp;
+
+            document.getElementById('dashboard-view').style.display = 'none';
+            document.getElementById('detail-view').style.display = 'block';
+            document.getElementById('aggregation-view').style.display = 'none';
+            document.getElementById('analytics-view').style.display = 'none';
+
+            // Hide sections initially
+            document.getElementById('prompt-editor-section').style.display = 'none';
+            document.getElementById('analysis-history-section').style.display = 'none';
+
+            loadRecordingDetail(timestamp);
+        }
+
+        // Show section aggregation view
+        function showAggregation(sectionName) {
+            state.currentView = 'aggregation';
+            state.currentAggregation = sectionName;
+
+            document.getElementById('dashboard-view').style.display = 'none';
+            document.getElementById('detail-view').style.display = 'none';
+            document.getElementById('aggregation-view').style.display = 'block';
+            document.getElementById('analytics-view').style.display = 'none';
+            
+            updateActiveNavLink(sectionName);
+            loadAggregationData(sectionName);
+        }
+
+        // Update active navigation link
+        function updateActiveNavLink(current) {
+            document.querySelectorAll('.nav-link').forEach(link => {
+                link.classList.remove('active');
+            });
+
+            if (current === 'dashboard') {
+                document.querySelector('a[onclick="showDashboard()"]').classList.add('active');
+            } else if (current === 'analytics') {
+                document.querySelector('a[onclick="showAnalytics()"]').classList.add('active');
+            } else {
+                const targetLink = document.querySelector(`a[onclick="showAggregation('${current}')"]`);
+                if (targetLink) targetLink.classList.add('active');
+            }
+        }
+
+        // Render recordings grid
+        function renderRecordings() {
+            const grid = document.getElementById('recordings-grid');
+            const searchTerm = state.searchTerm.toLowerCase();
+            const sectionFilter = document.getElementById('section-filter').value;
+            const dateFrom = document.getElementById('date-from').value;
+            const dateTo = document.getElementById('date-to').value;
+            
+            let filteredRecordings = state.recordings.filter(recording => {
+                // Date filter (after 2025-09-03)
+                if (recording.date < '2025-09-03') return false;
+                
+                // Date range filter
+                if (dateFrom && recording.date < dateFrom) return false;
+                if (dateTo && recording.date > dateTo) return false;
+                
+                return true;
+            });
+            
+            if (filteredRecordings.length === 0) {
+                grid.innerHTML = '<div class="error">No recordings found matching the criteria.</div>';
+                return;
+            }
+            
+            // Sort by date descending
+            filteredRecordings.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+            
+            grid.innerHTML = filteredRecordings.map(recording => createRecordingCard(recording)).join('');
+        }
+
+        // Create recording card HTML
+        function createRecordingCard(recording) {
+            const formattedDate = formatDate(recording.date);
+            const formattedTime = formatTime(recording.time);
+            
+            return `
+                <div class="card" onclick="showDetail('${recording.id}')">
+                    <div class="card-header">
+                        <div>
+                            <div class="card-title">${formattedDate}</div>
+                            <div class="card-date">${formattedTime}</div>
+                        </div>
+                    </div>
+                    <div class="card-summary">
+                        ${recording.summary_preview || 'Recording analysis available. Click to view detailed breakdown across all sections.'}
+                    </div>
+                    <div class="card-meta">
+                        <span>Tokens: ${recording.tokens?.total || 'N/A'}</span>
+                        <span>View Details →</span>
+                    </div>
+                </div>
+            `;
+        }
+
+        // Load recording detail
+        async function loadRecordingDetail(recordingId) {
+            try {
+                document.getElementById('detail-content').innerHTML = `
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading recording details...
+                    </div>
+                `;
+
+                // Update breadcrumb and meta info
+                const recording = state.recordings.find(r => r.id === recordingId);
+                if (recording) {
+                    document.getElementById('detail-breadcrumb').textContent = `${recording.date} ${recording.time}`;
+                    document.getElementById('detail-title').textContent = `Recording - ${formatDate(recording.date)}`;
+                    document.getElementById('detail-date').textContent = recording.date;
+                    document.getElementById('detail-time').textContent = recording.time;
+                    document.getElementById('detail-duration').textContent = recording.original_filename || 'N/A';
+                    document.getElementById('detail-tokens').textContent = recording.tokens?.total || 'N/A';
+                }
+
+                // Load data in parallel
+                const [detailResponse, promptResponse, historyResponse, audioFilesResponse] = await Promise.all([
+                    fetch(`${API_BASE_URL}/api/recordings/${recordingId}`),
+                    fetch(`${API_BASE_URL}/api/recordings/${recordingId}/original-prompt`),
+                    fetch(`${API_BASE_URL}/api/recordings/${recordingId}/history`),
+                    fetch(`${API_BASE_URL}/api/audio-files`)
+                ]);
+
+                if (!detailResponse.ok) {
+                    throw new Error(`HTTP error! status: ${detailResponse.status}`);
+                }
+
+                const data = await detailResponse.json();
+
+                // Build sections content in desired order
+                const sectionOrder = [
+                    '간략한 요약',
+                    '핵심 아이디어',
+                    '드러난 고쳐야 할 습관',
+                    '위반한 계명',
+                    '잘 실천한 습관 및 계명',
+                    '성찰할 점',
+                    '타산지석: 남에게서 배울 수 있는 사고 습관',
+                    'TODO 리스트',
+                    '추가할 습관 및 계명',
+                    'ADHD 코치에게 공유할 만한 힌트',
+                    '발견된 패턴 및 기타 도움이 될 만한 사항',
+                    '향후 분석 모델에 대한 참고사항',
+                    '전체 대화 내용'
+                ];
+
+                const sectionsHTML = sectionOrder.map((sectionName) => {
+                    const content = data.sections[sectionName];
+                    if (!content || content.trim().length === 0) {
+                        return `
+                            <div class="detail-section">
+                                <h3>${getSectionEmoji(sectionName)} ${sectionName}</h3>
+                                <p style="color: #999; font-style: italic;">이 섹션에는 분석된 내용이 없습니다.</p>
+                            </div>
+                        `;
+                    }
+
+                    // Format content with line breaks and basic markdown
+                    const formattedContent = formatMarkdownContent(content);
+
+                    return `
+                        <div class="detail-section">
+                            <h3>${getSectionEmoji(sectionName)} ${sectionName}</h3>
+                            <div>${formattedContent}</div>
+                        </div>
+                    `;
+                }).join('');
+
+                document.getElementById('detail-content').innerHTML = sectionsHTML;
+
+                // Load original prompt
+                if (promptResponse.ok) {
+                    const promptData = await promptResponse.json();
+                    state.originalPrompt = promptData.original_prompt;
+                    state.currentPrompt = promptData.original_prompt;
+
+                    document.getElementById('prompt-editor').value = state.originalPrompt;
+                    updateCharCount();
+                    document.getElementById('prompt-editor-section').style.display = 'block';
+                } else {
+                    console.warn('Could not load original prompt');
+                }
+
+                // Load analysis history
+                if (historyResponse.ok) {
+                    const historyData = await historyResponse.json();
+                    state.analysisHistory = historyData.analyses;
+                    loadAnalysisHistory();
+                    document.getElementById('analysis-history-section').style.display = 'block';
+                } else {
+                    console.warn('Could not load analysis history');
+                }
+
+                // Load audio files for dropdown
+                if (audioFilesResponse.ok) {
+                    const audioData = await audioFilesResponse.json();
+                    state.audioFiles = audioData.audio_files;
+                }
+
+            } catch (error) {
+                console.error('Error loading recording detail:', error);
+                document.getElementById('detail-content').innerHTML =
+                    '<div class="error">Failed to load recording details. Please check the API connection.</div>';
+            }
+        }
+
+        // Load aggregation data
+        async function loadAggregationData(sectionName) {
+            try {
+                document.getElementById('aggregation-content').innerHTML = `
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading aggregated ${sectionName} content...
+                    </div>
+                `;
+                
+                // Update header
+                document.getElementById('aggregation-title').textContent = sectionName;
+                document.getElementById('aggregation-breadcrumb').textContent = sectionName;
+                document.getElementById('aggregation-description').textContent = 
+                    `All ${sectionName} content aggregated from recordings after September 3, 2025`;
+                
+                // Fetch aggregated content from API
+                const response = await fetch(`${API_BASE_URL}/api/aggregations/${encodeURIComponent(sectionName)}`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                if (!data.items || data.items.length === 0) {
+                    document.getElementById('aggregation-content').innerHTML = `
+                        <div class="error">No content found for "${sectionName}" section.</div>
+                    `;
+                    return;
+                }
+                
+                // Build aggregation items HTML
+                const itemsHTML = data.items.map(item => `
+                    <div class="aggregation-item">
+                        <div class="aggregation-item-header">
+                            <h4>Recording from ${formatDate(item.date)}</h4>
+                            <span class="aggregation-item-date">${item.time}</span>
+                        </div>
+                        <div class="aggregation-item-content">
+                            ${formatMarkdownContent(item.content)}
+                        </div>
+                        <div style="margin-top: 1rem; padding-top: 0.5rem; border-top: 1px solid #f0f0f0; font-size: 0.8rem; color: #666;">
+                            Source: <a href="#" onclick="showDetail('${item.recording_id}')">${item.original_filename}</a>
+                        </div>
+                    </div>
+                `).join('');
+                
+                document.getElementById('aggregation-content').innerHTML = itemsHTML;
+                
+            } catch (error) {
+                console.error('Error loading aggregation data:', error);
+                document.getElementById('aggregation-content').innerHTML = 
+                    '<div class="error">Failed to load aggregation data. Please check the API connection.</div>';
+            }
+        }
+
+        // Utility functions
+        function formatDate(dateStr) {
+            try {
+                const date = new Date(dateStr);
+                return date.toLocaleDateString('ko-KR', {
+                    year: 'numeric',
+                    month: 'long',
+                    day: 'numeric'
+                });
+            } catch (error) {
+                return dateStr;
+            }
+        }
+
+        function formatTime(timeStr) {
+            try {
+                const [hours, minutes, seconds] = timeStr.split(':');
+                return `${hours}:${minutes}:${seconds}`;
+            } catch (error) {
+                return timeStr;
+            }
+        }
+
+        function showError(message) {
+            const errorDiv = `<div class="error">${message}</div>`;
+            document.getElementById('recordings-grid').innerHTML = errorDiv;
+        }
+
+        // Search functionality
+        function searchContent(content, term) {
+            if (!term) return content;
+            
+            const regex = new RegExp(`(${term})`, 'gi');
+            return content.replace(regex, '<span class="highlight">$1</span>');
+        }
+
+        // Get emoji for section names
+        function getSectionEmoji(sectionName) {
+            const emojiMap = {
+                '간략한 요약': '📋',
+                '핵심 아이디어': '💡',
+                '드러난 고쳐야 할 습관': '⚠️',
+                '위반한 계명': '📖',
+                '잘 실천한 습관 및 계명': '✅',
+                '성찰할 점': '🤔',
+                '타산지석: 남에게서 배울 수 있는 사고 습관': '📚',
+                'TODO 리스트': '📝',
+                '추가할 습관 및 계명': '➕',
+                'ADHD 코치에게 공유할 만한 힌트': '🧠',
+                '발견된 패턴 및 기타 도움이 될 만한 사항': '🔍',
+                '향후 분석 모델에 대한 참고사항': '🔮',
+                '전체 대화 내용': '💬'
+            };
+            return emojiMap[sectionName] || '📄';
+        }
+
+        // Format markdown-like content for display
+        function formatMarkdownContent(content) {
+            if (!content) return '';
+
+            // Check if content contains INSTANCE patterns and format accordingly
+            if (content.includes('**INSTANCE') || content.includes('INSTANCE')) {
+                return formatInstanceContent(content);
+            }
+
+            let formatted = content
+                .replace(/\n\n/g, '</p><p>')
+                .replace(/\n/g, '<br>')
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                .replace(/`(.*?)`/g, '<code>$1</code>');
+
+            return `<p>${formatted}</p>`;
+        }
+
+        // Parse and format INSTANCE content into beautiful cards
+        function formatInstanceContent(content) {
+            if (!content) return '';
+
+            // Parse instances using regex - Fixed pattern to match actual format
+            const instancePattern = /\*\*INSTANCE (\d+):\*\*(.*?)(?=\*\*INSTANCE \d+:|\n### |$)/gs;
+            const instances = [];
+            let match;
+
+            while ((match = instancePattern.exec(content)) !== null) {
+                const instanceNumber = match[1];
+                const instanceContent = match[2].trim();
+                instances.push(parseInstanceDetails(instanceNumber, instanceContent));
+            }
+
+            // If no instances found, try alternative pattern without asterisks
+            if (instances.length === 0) {
+                const altPattern = /INSTANCE (\d+):(.*?)(?=INSTANCE \d+:|\n### |$)/gs;
+                while ((match = altPattern.exec(content)) !== null) {
+                    const instanceNumber = match[1];
+                    const instanceContent = match[2].trim();
+                    instances.push(parseInstanceDetails(instanceNumber, instanceContent));
+                }
+            }
+
+            if (instances.length === 0) {
+                // No instances found, return formatted content
+                return formatRegularContent(content);
+            }
+
+            // Generate instance cards HTML
+            const instancesHTML = instances.map(instance => generateInstanceCard(instance)).join('');
+
+            // Extract non-instance content (before first instance)
+            const beforeInstances = content.split(/\*\*INSTANCE \d+:|\bINSTANCE \d+:/)[0].trim();
+            const beforeHTML = beforeInstances ? `<div class="section-intro">${formatRegularContent(beforeInstances)}</div>` : '';
+
+            return `
+                ${beforeHTML}
+                <div class="instance-container">
+                    ${instancesHTML}
+                </div>
+            `;
+        }
+
+        function parseInstanceDetails(instanceNumber, content) {
+            const instance = {
+                number: instanceNumber,
+                date: '',
+                time: '',
+                context: '',
+                habit: [],
+                commandments: [],
+                what_should_have_done: '',
+                what_to_prevent: '',
+                notes: []
+            };
+
+            // Parse different fields using the actual markdown format
+            const dateMatch = content.match(/\*\s*\*\*date\*\*:\s*(\d+)/);
+            if (dateMatch) instance.date = dateMatch[1];
+
+            const timeMatch = content.match(/\*\s*\*\*time\*\*:\s*(\d[\d:]+)/);
+            if (timeMatch) instance.time = timeMatch[1];
+
+            // Extract context - look for text after context and capture everything until next field
+            const contextMatch = content.match(/\*\s*\*\*context\*\*:\s*(.*?)(?=\*\s*\*\*|$)/s);
+            if (contextMatch) {
+                let contextText = contextMatch[1].trim();
+                // Clean up any > quote markers and extra whitespace
+                contextText = contextText.replace(/^\s*>\s*/gm, '').trim();
+                instance.context = contextText;
+            }
+
+            // Extract habit reference
+            const habitMatch = content.match(/\*\s*\*\*habit\*\*:\s*`([^`]+)`/);
+            if (habitMatch) {
+                instance.habit = [habitMatch[1].trim()];
+            }
+
+            // Extract commandments reference
+            const commandmentsMatch = content.match(/\*\s*\*\*commandments\*\*:\s*`([^`]+)`/);
+            if (commandmentsMatch) {
+                instance.commandments = [commandmentsMatch[1].trim()];
+            }
+
+            // Extract additional fields if present
+            const shouldHaveDoneMatch = content.match(/\*\s*\*\*what I should have done\*\*:\s*(.*?)(?=\*\s*\*\*|$)/s);
+            if (shouldHaveDoneMatch) instance.what_should_have_done = shouldHaveDoneMatch[1].trim();
+
+            const toPreventMatch = content.match(/\*\s*\*\*what I should do to prevent this\*\*:\s*(.*?)(?=\*\s*\*\*|$)/s);
+            if (toPreventMatch) instance.what_to_prevent = toPreventMatch[1].trim();
+
+            return instance;
+        }
+
+        function generateInstanceCard(instance) {
+            const formattedTime = instance.time ? instance.time : '';
+
+            const habitTags = instance.habit.filter(h => h.trim()).map((habit, index) =>
+                `<span class="habit-tag editable" data-habit-index="${index}" onclick="event.stopPropagation()">
+                    💭 ${habit.trim()}
+                    <button class="remove-btn" onclick="removeHabit(this, ${instance.number}, ${index})" title="습관 제거">×</button>
+                </span>`
+            ).join(' ');
+
+            const commandmentTags = instance.commandments.filter(c => c.trim()).map(commandment =>
+                `<span class="commandment-tag">⚖️ ${commandment.trim()}</span>`
+            ).join(' ');
+
+            return `
+                <div class="instance-card" onclick="toggleInstanceCard(this)">
+                    <div class="instance-header">
+                        <div class="instance-title">
+                            <div class="instance-number">${instance.number}</div>
+                            <span>Instance ${instance.number}</span>
+                        </div>
+                        <div class="instance-meta">
+                            ${formattedTime ? `<span class="instance-time-badge">🕐 ${formattedTime}</span>` : ''}
+                            <span class="instance-expand-icon">▼</span>
+                        </div>
+                    </div>
+                    <div class="instance-content">
+                        <div class="instance-details">
+                            ${instance.context ? `
+                                <div class="instance-section">
+                                    <div class="instance-section-title">
+                                        <span>💬</span> 상황 & 맥락
+                                    </div>
+                                    <div class="context-quote">${instance.context}</div>
+                                </div>
+                            ` : ''}
+
+                            <div class="instance-section">
+                                <div class="instance-section-title">
+                                    <span>🔄</span> 관련 습관
+                                    <div class="habit-edit-controls">
+                                        <button class="edit-habits-btn" onclick="event.stopPropagation(); toggleHabitEditing(this, ${instance.number})" title="습관 편집">편집</button>
+                                    </div>
+                                </div>
+                                <div class="habit-tags-container" data-instance="${instance.number}">
+                                    ${habitTags}
+                                    <button class="add-habit-btn" onclick="event.stopPropagation(); addNewHabit(this, ${instance.number})" title="새 습관 추가">+ 추가</button>
+                                    <input type="text" class="habit-input" placeholder="새 습관을 입력하세요..." onkeypress="handleHabitInput(event, this, ${instance.number})" onblur="cancelHabitInput(this)">
+                                </div>
+                            </div>
+
+                            ${commandmentTags ? `
+                                <div class="instance-section">
+                                    <div class="instance-section-title">
+                                        <span>📜</span> 위반한 계명
+                                    </div>
+                                    <div class="instance-section-content">
+                                        ${commandmentTags}
+                                    </div>
+                                </div>
+                            ` : ''}
+
+                            ${instance.what_should_have_done ? `
+                                <div class="instance-section">
+                                    <div class="instance-section-title">
+                                        <span>✅</span> 올바른 행동
+                                        <button class="reveal-button" onclick="revealWithPrompt(this, '올바른 행동', '이 상황에서 올바른 행동이 무엇이라고 생각하시나요?')">💭 내 생각 먼저 쓰기</button>
+                                    </div>
+                                    <div class="user-input-area" style="display: none;">
+                                        <textarea class="user-input" placeholder="여기에 당신의 생각을 먼저 적어보세요..."></textarea>
+                                        <button class="show-ai-button" onclick="showAIResponse(this)">AI 제안 보기</button>
+                                    </div>
+                                    <div class="ai-content" style="display: none;">
+                                        <div class="instance-section-content">
+                                            ${instance.what_should_have_done}
+                                        </div>
+                                    </div>
+                                </div>
+                            ` : ''}
+
+                            ${instance.what_to_prevent ? `
+                                <div class="instance-section">
+                                    <div class="instance-section-title">
+                                        <span>🛡️</span> 예방 방법
+                                        <button class="reveal-button" onclick="revealWithPrompt(this, '예방 방법', '이런 상황을 예방하려면 어떻게 해야 한다고 생각하시나요?')">💭 내 생각 먼저 쓰기</button>
+                                    </div>
+                                    <div class="user-input-area" style="display: none;">
+                                        <textarea class="user-input" placeholder="여기에 당신의 생각을 먼저 적어보세요..."></textarea>
+                                        <button class="show-ai-button" onclick="showAIResponse(this)">AI 제안 보기</button>
+                                    </div>
+                                    <div class="ai-content" style="display: none;">
+                                        <div class="instance-section-content">
+                                            ${instance.what_to_prevent}
+                                        </div>
+                                    </div>
+                                </div>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        function formatRegularContent(content) {
+            if (!content) return '';
+
+            let formatted = content
+                .replace(/\n\n/g, '</p><p>')
+                .replace(/\n/g, '<br>')
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\*(.*?)\*/g, '<em>$1</em>')
+                .replace(/`(.*?)`/g, '<code>$1</code>');
+
+            return `<p>${formatted}</p>`;
+        }
+
+        function toggleInstanceCard(card) {
+            card.classList.toggle('expanded');
+        }
+
+        // Interactive reveal functionality
+        function revealWithPrompt(button, sectionName, promptText) {
+            // Show a prompt dialog
+            const userThought = prompt(`${promptText}\n\n이 질문에 대해 먼저 생각해보세요. 답변을 입력하면 텍스트 상자가 나타납니다:`, '');
+
+            if (userThought !== null) { // User didn't cancel
+                // Hide the reveal button
+                button.style.display = 'none';
+
+                // Find the user input area and show it
+                const instanceSection = button.closest('.instance-section');
+                const userInputArea = instanceSection.querySelector('.user-input-area');
+                const userInput = instanceSection.querySelector('.user-input');
+
+                userInputArea.style.display = 'block';
+
+                // Pre-fill with user's initial thought if they provided one
+                if (userThought.trim()) {
+                    userInput.value = userThought;
+                }
+
+                // Focus on the textarea
+                userInput.focus();
+
+                // Show a gentle reminder
+                setTimeout(() => {
+                    if (userInput.value.trim().length < 10) {
+                        userInput.placeholder = `${sectionName}에 대한 당신의 생각을 더 자세히 적어보세요...`;
+                    }
+                }, 2000);
+            }
+        }
+
+        function showAIResponse(button) {
+            const instanceSection = button.closest('.instance-section');
+            const userInput = instanceSection.querySelector('.user-input');
+            const aiContent = instanceSection.querySelector('.ai-content');
+            const showButton = button;
+
+            // Check if user has written something
+            if (userInput.value.trim().length < 5) {
+                alert('먼저 당신의 생각을 적어주세요! 그래야 AI 제안과 비교해볼 수 있습니다.');
+                userInput.focus();
+                return;
+            }
+
+            // Disable the button and show loading
+            showButton.disabled = true;
+            showButton.textContent = 'AI 제안 로딩 중...';
+
+            // Save user's input (in real app, this could be saved to localStorage or sent to server)
+            const userThought = userInput.value;
+            localStorage.setItem(`user_thought_${Date.now()}`, JSON.stringify({
+                thought: userThought,
+                timestamp: new Date().toISOString(),
+                section: instanceSection.querySelector('.instance-section-title span:nth-child(2)').textContent
+            }));
+
+            // Simulate loading delay to make it feel more authentic
+            setTimeout(() => {
+                // Show AI content
+                aiContent.style.display = 'block';
+
+                // Change button text
+                showButton.textContent = '✅ AI 제안 보여줌';
+                showButton.style.background = '#6c757d';
+
+                // Add a comparison prompt
+                const comparisonDiv = document.createElement('div');
+                comparisonDiv.className = 'comparison-prompt';
+                comparisonDiv.style.cssText = `
+                    background: #e7f3ff;
+                    border: 1px solid #b3d9ff;
+                    border-radius: 6px;
+                    padding: 10px;
+                    margin-top: 10px;
+                    font-size: 0.85rem;
+                    color: #0066cc;
+                `;
+                comparisonDiv.innerHTML = `
+                    <strong>💡 비교해보세요:</strong> 당신의 생각과 AI 제안이 어떻게 다른가요?
+                    어떤 아이디어가 더 실용적이거나 실행하기 쉬울까요?
+                `;
+
+                aiContent.appendChild(comparisonDiv);
+
+                // Scroll to the AI content
+                aiContent.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+
+            }, 1000);
+        }
+
+        // Habit editing functionality
+        function toggleHabitEditing(button, instanceNumber) {
+            const container = document.querySelector(`.habit-tags-container[data-instance="${instanceNumber}"]`);
+            const isEditing = container.classList.contains('editing');
+
+            if (isEditing) {
+                // Exit edit mode
+                container.classList.remove('editing');
+                button.textContent = '편집';
+                button.title = '습관 편집';
+            } else {
+                // Enter edit mode
+                container.classList.add('editing');
+                button.textContent = '완료';
+                button.title = '편집 완료';
+            }
+        }
+
+        function removeHabit(button, instanceNumber, habitIndex) {
+            const habitTag = button.closest('.habit-tag');
+            const container = document.querySelector(`.habit-tags-container[data-instance="${instanceNumber}"]`);
+
+            // Add removal animation
+            habitTag.style.transform = 'scale(0.8)';
+            habitTag.style.opacity = '0';
+
+            setTimeout(() => {
+                habitTag.remove();
+                saveHabitChanges(instanceNumber);
+            }, 200);
+        }
+
+        function addNewHabit(button, instanceNumber) {
+            const container = document.querySelector(`.habit-tags-container[data-instance="${instanceNumber}"]`);
+            const input = container.querySelector('.habit-input');
+
+            // Hide add button and show input
+            button.style.display = 'none';
+            input.classList.add('visible');
+            input.focus();
+        }
+
+        function handleHabitInput(event, input, instanceNumber) {
+            if (event.key === 'Enter') {
+                const habitText = input.value.trim();
+                if (habitText) {
+                    createNewHabitTag(habitText, instanceNumber);
+                    input.value = '';
+                    cancelHabitInput(input);
+                }
+            } else if (event.key === 'Escape') {
+                cancelHabitInput(input);
+            }
+        }
+
+        function cancelHabitInput(input) {
+            const container = input.closest('.habit-tags-container');
+            const addButton = container.querySelector('.add-habit-btn');
+
+            input.classList.remove('visible');
+            addButton.style.display = 'inline-block';
+            input.value = '';
+        }
+
+        function createNewHabitTag(habitText, instanceNumber) {
+            const container = document.querySelector(`.habit-tags-container[data-instance="${instanceNumber}"]`);
+            const addButton = container.querySelector('.add-habit-btn');
+
+            // Create new habit tag
+            const newIndex = container.querySelectorAll('.habit-tag').length;
+            const newTag = document.createElement('span');
+            newTag.className = 'habit-tag editable';
+            newTag.setAttribute('data-habit-index', newIndex);
+            newTag.onclick = (e) => e.stopPropagation();
+            newTag.innerHTML = `
+                💭 ${habitText}
+                <button class="remove-btn" onclick="removeHabit(this, ${instanceNumber}, ${newIndex})" title="습관 제거">×</button>
+            `;
+
+            // Add animation
+            newTag.style.transform = 'scale(0.8)';
+            newTag.style.opacity = '0';
+
+            // Insert before add button
+            container.insertBefore(newTag, addButton);
+
+            // Animate in
+            setTimeout(() => {
+                newTag.style.transform = 'scale(1)';
+                newTag.style.opacity = '1';
+            }, 50);
+
+            saveHabitChanges(instanceNumber);
+        }
+
+        function saveHabitChanges(instanceNumber) {
+            const container = document.querySelector(`.habit-tags-container[data-instance="${instanceNumber}"]`);
+            const habitTags = container.querySelectorAll('.habit-tag');
+            const habits = Array.from(habitTags).map(tag =>
+                tag.textContent.replace('💭', '').replace('×', '').trim()
+            );
+
+            // Save to localStorage (in a real app, this would sync to server)
+            const key = `instance_${instanceNumber}_habits_${Date.now()}`;
+            localStorage.setItem(key, JSON.stringify({
+                instanceNumber,
+                habits,
+                timestamp: new Date().toISOString()
+            }));
+
+            console.log(`Saved habits for instance ${instanceNumber}:`, habits);
+
+            // Show save confirmation
+            showSaveConfirmation(container);
+        }
+
+        function showSaveConfirmation(container) {
+            const confirmation = document.createElement('div');
+            confirmation.className = 'save-confirmation';
+            confirmation.textContent = '✅ 저장됨';
+            confirmation.style.cssText = `
+                position: absolute;
+                top: -25px;
+                right: 0;
+                background: #28a745;
+                color: white;
+                padding: 4px 8px;
+                border-radius: 4px;
+                font-size: 0.7rem;
+                z-index: 10;
+                animation: fadeInOut 2s ease forwards;
+            `;
+
+            // Add keyframe animation
+            if (!document.querySelector('#save-animation-styles')) {
+                const style = document.createElement('style');
+                style.id = 'save-animation-styles';
+                style.textContent = `
+                    @keyframes fadeInOut {
+                        0% { opacity: 0; transform: translateY(10px); }
+                        20% { opacity: 1; transform: translateY(0); }
+                        80% { opacity: 1; transform: translateY(0); }
+                        100% { opacity: 0; transform: translateY(-10px); }
+                    }
+                `;
+                document.head.appendChild(style);
+            }
+
+            container.style.position = 'relative';
+            container.appendChild(confirmation);
+
+            setTimeout(() => {
+                if (confirmation.parentNode) {
+                    confirmation.remove();
+                }
+            }, 2000);
+        }
+
+        // Perform search across all content
+        async function performSearch() {
+            const query = state.searchTerm.trim();
+            const sectionFilter = document.getElementById('section-filter').value;
+            
+            if (!query) {
+                renderRecordings();
+                return;
+            }
+            
+            try {
+                const grid = document.getElementById('recordings-grid');
+                grid.innerHTML = `
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Searching for "${query}"...
+                    </div>
+                `;
+                
+                const params = new URLSearchParams({
+                    q: query
+                });
+                
+                if (sectionFilter) {
+                    params.append('section', sectionFilter);
+                }
+                
+                const response = await fetch(`${API_BASE_URL}/api/search?${params}`);
+                if (!response.ok) {
+                    throw new Error(`HTTP error! status: ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                if (!data.results || data.results.length === 0) {
+                    grid.innerHTML = `<div class="error">No results found for "${query}".</div>`;
+                    return;
+                }
+                
+                // Display search results
+                const resultsHTML = data.results.map(result => `
+                    <div class="card" onclick="showDetail('${result.recording_id}')">
+                        <div class="card-header">
+                            <div>
+                                <div class="card-title">${formatDate(result.date)}</div>
+                                <div class="card-date">${result.time}</div>
+                            </div>
+                        </div>
+                        <div class="card-summary">
+                            ${result.matches.map(match => 
+                                `<div style="margin-bottom: 0.5rem;">${searchContent(match, query)}</div>`
+                            ).join('')}
+                        </div>
+                        <div class="card-meta">
+                            <span>Section: ${result.section}</span>
+                            <span>View Details →</span>
+                        </div>
+                    </div>
+                `).join('');
+                
+                grid.innerHTML = resultsHTML;
+                
+            } catch (error) {
+                console.error('Search error:', error);
+                document.getElementById('recordings-grid').innerHTML = 
+                    '<div class="error">Search failed. Please check the API connection.</div>';
+            }
+        }
+
+        // Debounce function for search input
+        function debounce(func, wait) {
+            let timeout;
+            return function executedFunction(...args) {
+                const later = () => {
+                    clearTimeout(timeout);
+                    func(...args);
+                };
+                clearTimeout(timeout);
+                timeout = setTimeout(later, wait);
+            };
+        }
+
+        // Prompt Editor Functions
+        function updateCharCount() {
+            const editor = document.getElementById('prompt-editor');
+            const charCount = document.getElementById('char-count');
+            charCount.textContent = `${editor.value.length} characters`;
+
+            // Update current prompt in state
+            state.currentPrompt = editor.value;
+        }
+
+        function resetPrompt() {
+            if (state.originalPrompt) {
+                document.getElementById('prompt-editor').value = state.originalPrompt;
+                state.currentPrompt = state.originalPrompt;
+                updateCharCount();
+            }
+        }
+
+        function savePrompt() {
+            // For now, just update the state. Could be extended to save to localStorage
+            updateCharCount();
+            showProcessingStatus('Prompt saved!', 'success', 2000);
+        }
+
+        async function reanalyzeWithCustomPrompt() {
+            if (!state.currentPrompt.trim()) {
+                showProcessingStatus('Please enter a prompt before re-analyzing.', 'error', 3000);
+                return;
+            }
+
+            // Find the corresponding audio file
+            const recording = state.recordings.find(r => r.id === state.currentRecording);
+            if (!recording) {
+                showProcessingStatus('Recording information not found.', 'error', 3000);
+                return;
+            }
+
+            // Try to find the audio filename from available audio files
+            const matchingAudioFile = state.audioFiles.find(file => {
+                const fileDate = file.date.replace(/-/g, '');
+                const fileTime = file.time.replace(/:/g, '');
+                const fileId = fileDate + fileTime;
+                return fileId === state.currentRecording;
+            });
+
+            if (!matchingAudioFile) {
+                showProcessingStatus('Could not find corresponding audio file for re-analysis.', 'error', 5000);
+                return;
+            }
+
+            try {
+                showProcessingStatus('Processing your request...', 'processing');
+
+                const response = await fetch(`${API_BASE_URL}/api/recordings/${state.currentRecording}/reanalyze`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        prompt: state.currentPrompt,
+                        audio_filename: matchingAudioFile.filename
+                    })
+                });
+
+                const result = await response.json();
+
+                if (result.success) {
+                    showProcessingStatus(
+                        `Re-analysis completed successfully! New analysis ID: ${result.new_analysis_id}`,
+                        'success',
+                        5000
+                    );
+
+                    // Reload analysis history
+                    await loadAnalysisHistoryData();
+
+                    // Optionally, load the new analysis
+                    setTimeout(() => {
+                        showDetail(result.new_analysis_id);
+                    }, 2000);
+                } else {
+                    showProcessingStatus(`Re-analysis failed: ${result.error}`, 'error', 5000);
+                }
+
+            } catch (error) {
+                showProcessingStatus(`Error during re-analysis: ${error.message}`, 'error', 5000);
+            }
+        }
+
+        function showProcessingStatus(message, type, duration = 0) {
+            const statusDiv = document.getElementById('processing-status');
+            const messageSpan = document.getElementById('processing-message');
+
+            statusDiv.className = `processing-status show ${type}`;
+            messageSpan.textContent = message;
+
+            if (duration > 0) {
+                setTimeout(() => {
+                    statusDiv.classList.remove('show');
+                }, duration);
+            }
+        }
+
+        // Analysis History Functions
+        function loadAnalysisHistory() {
+            const historyList = document.getElementById('analysis-history-list');
+
+            if (state.analysisHistory.length === 0) {
+                historyList.innerHTML = '<p style="color: #666;">No analysis history found.</p>';
+                return;
+            }
+
+            const historyHTML = state.analysisHistory.map(analysis => {
+                const typeLabel = analysis.analysis_type === 'custom' ?
+                    `Custom v${analysis.version}` : 'Original Analysis';
+
+                return `
+                    <div class="analysis-history-item">
+                        <div class="analysis-info">
+                            <div class="analysis-type ${analysis.analysis_type}">${typeLabel}</div>
+                            <div class="analysis-meta">
+                                Created: ${new Date(analysis.created_at).toLocaleString()}<br>
+                                Tokens: ${analysis.tokens.total} | Time: ${analysis.inference_time.toFixed(2)}s
+                            </div>
+                        </div>
+                        <div class="analysis-actions">
+                            <button class="btn btn-small" onclick="showDetail('${analysis.analysis_id}')">View</button>
+                            <button class="btn btn-small btn-secondary" onclick="downloadAnalysis('${analysis.analysis_id}')">Download</button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+
+            historyList.innerHTML = historyHTML;
+        }
+
+        async function loadAnalysisHistoryData() {
+            try {
+                const response = await fetch(`${API_BASE_URL}/api/recordings/${state.currentRecording}/history`);
+                if (response.ok) {
+                    const data = await response.json();
+                    state.analysisHistory = data.analyses;
+                    loadAnalysisHistory();
+                }
+            } catch (error) {
+                console.error('Error loading analysis history:', error);
+            }
+        }
+
+        function downloadAnalysis(analysisId) {
+            // Create a download link for the JSON file
+            const link = document.createElement('a');
+            link.href = `/output/json/${analysisId}.json`;
+            link.download = `${analysisId}.json`;
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        // Analytics functions
+        let analyticsData = {};
+        let habitsChart, commandmentsChart;
+        let currentAnalyticsView = 'daily';
+        let currentChartType = 'line';
+
+        function getHabitKeyIdea(habitText, habitNum) {
+            // Extract key ideas from habit descriptions
+            const keyIdeas = {
+                '1': '중요도 구분',
+                '2': '근거 정리',
+                '3': '양면 고려',
+                '4': 'Fixation 주의',
+                '5': '가능성/필연성 구분',
+                '6': '순환논법',
+                '7': '문장 이미지',
+                '8': '완벽한 이해',
+                '9': '중언부언',
+                '10': '구체적 설명',
+                '11': '영어 의미 파악',
+                '12': '흑백논리',
+                '13': '생각없는 질문',
+                '14': '이름 부르기',
+                '15': '아는지 모르는지',
+                '16': 'Overthink',
+                '17': '모르는데 아는체',
+                '18': 'Opinion 먼저',
+                '19': '부정적 사고',
+                '20': '깊이 사고',
+                '21': '어눌한 말',
+                '22': '판단 점검',
+                '23': '순환논법',
+                '24': '동문서답',
+                '25': '사전 의미 탐색',
+                '26': '해버리다 습관',
+                '27': '우유부단'
+            };
+            return keyIdeas[habitNum] || `습관 ${habitNum}`;
+        }
+
+        function getCommandmentKeyIdea(cmdText, cmdNum) {
+            // Extract key ideas from commandment descriptions
+            const keyIdeas = {
+                '1': 'Read every word',
+                '2': 'Think before speak',
+                '3': 'Think reason first',
+                '4': 'Think slowly',
+                '5': 'Never imagine',
+                '6': 'Never assume',
+                '7': 'Say "I don\'t know"',
+                '8': 'Answer the question',
+                '9': 'State reason first',
+                '10': 'Complete sentence',
+                '11': 'Stay focused',
+                '12': 'No feelings',
+                '13': 'Think meaning first',
+                '14': 'Question answering',
+                '15': 'If know, say it',
+                '16': 'Complete answer',
+                '17': 'Exhaust possibilities'
+            };
+            return keyIdeas[cmdNum] || `계명 ${cmdNum}`;
+        }
+
+        async function loadAnalyticsData() {
+            try {
+                document.getElementById('analytics-details').innerHTML = `
+                    <div class="loading">
+                        <div class="loading-spinner"></div>
+                        Loading analytics data...
+                    </div>
+                `;
+
+                const response = await fetch(`${API_BASE_URL}/api/analytics/habits-violations`);
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+
+                analyticsData = await response.json();
+
+                // Set default date range based on available data
+                setDefaultDateRange();
+
+                renderAnalyticsCharts();
+                renderAnalyticsDetails();
+            } catch (error) {
+                console.error('Error loading analytics data:', error);
+                document.getElementById('analytics-details').innerHTML = `
+                    <div class="error">
+                        <h3>Error loading analytics data</h3>
+                        <p>${error.message}</p>
+                    </div>
+                `;
+            }
+        }
+
+        function setDefaultDateRange() {
+            if (!analyticsData.daily_counts) return;
+
+            const dates = Object.keys(analyticsData.daily_counts).sort();
+            if (dates.length > 0) {
+                document.getElementById('analytics-date-from').value = dates[0];
+                document.getElementById('analytics-date-to').value = dates[dates.length - 1];
+            }
+        }
+
+        function updateAnalyticsDateFilter() {
+            renderAnalyticsCharts();
+            renderAnalyticsDetails();
+        }
+
+        function resetAnalyticsDateFilter() {
+            setDefaultDateRange();
+            renderAnalyticsCharts();
+            renderAnalyticsDetails();
+        }
+
+        function getFilteredData(counts) {
+            const startDate = document.getElementById('analytics-date-from').value;
+            const endDate = document.getElementById('analytics-date-to').value;
+
+            if (!startDate || !endDate) return counts;
+
+            const filtered = {};
+            Object.entries(counts).forEach(([date, data]) => {
+                if (date >= startDate && date <= endDate) {
+                    filtered[date] = data;
+                }
+            });
+
+            return filtered;
+        }
+
+        function switchAnalyticsView(viewType) {
+            currentAnalyticsView = viewType;
+
+            // Update button states
+            document.getElementById('daily-view-btn').classList.toggle('active', viewType === 'daily');
+            document.getElementById('weekly-view-btn').classList.toggle('active', viewType === 'weekly');
+
+            renderAnalyticsCharts();
+        }
+
+        function switchChartType(chartType) {
+            currentChartType = chartType;
+
+            // Update button states
+            document.getElementById('line-chart-btn').classList.toggle('active', chartType === 'line');
+            document.getElementById('bar-chart-btn').classList.toggle('active', chartType === 'bar');
+
+            renderAnalyticsCharts();
+        }
+
+        function renderAnalyticsCharts() {
+            if (!analyticsData.daily_counts) return;
+
+            const allCounts = currentAnalyticsView === 'daily' ? analyticsData.daily_counts : analyticsData.weekly_counts;
+            const filteredCounts = getFilteredData(allCounts);
+
+            renderHabitsChart(filteredCounts);
+            renderCommandmentsChart(filteredCounts);
+        }
+
+        function renderHabitsChart(counts) {
+            const ctx = document.getElementById('habitsChart').getContext('2d');
+
+            if (habitsChart) {
+                habitsChart.destroy();
+            }
+
+            // Aggregate data across all dates
+            const habitTotals = {};
+            Object.values(counts).forEach(dateData => {
+                Object.entries(dateData.habits || {}).forEach(([habitNum, count]) => {
+                    habitTotals[habitNum] = (habitTotals[habitNum] || 0) + count;
+                });
+            });
+
+            // Get top 10 habits
+            const sortedHabits = Object.entries(habitTotals)
+                .sort(([,a], [,b]) => b - a)
+                .slice(0, 10);
+
+            const labels = sortedHabits.map(([habitNum]) => {
+                const habitText = analyticsData.habits_list[parseInt(habitNum) - 1] || `Habit ${habitNum}`;
+                // Extract key idea from habit text
+                return getHabitKeyIdea(habitText, habitNum);
+            });
+            const data = sortedHabits.map(([,count]) => count);
+
+            habitsChart = new Chart(ctx, {
+                type: currentChartType,
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Violations',
+                        data: data,
+                        backgroundColor: currentChartType === 'line'
+                            ? 'rgba(102, 126, 234, 0.2)'
+                            : 'rgba(102, 126, 234, 0.8)',
+                        borderColor: 'rgba(102, 126, 234, 1)',
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    aspectRatio: 2,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderCommandmentsChart(counts) {
+            const ctx = document.getElementById('commandmentsChart').getContext('2d');
+
+            if (commandmentsChart) {
+                commandmentsChart.destroy();
+            }
+
+            // Aggregate data across all dates
+            const commandmentTotals = {};
+            Object.values(counts).forEach(dateData => {
+                Object.entries(dateData.commandments || {}).forEach(([cmdNum, count]) => {
+                    commandmentTotals[cmdNum] = (commandmentTotals[cmdNum] || 0) + count;
+                });
+            });
+
+            // Get top 10 commandments
+            const sortedCommandments = Object.entries(commandmentTotals)
+                .sort(([,a], [,b]) => b - a)
+                .slice(0, 10);
+
+            const labels = sortedCommandments.map(([cmdNum]) => {
+                const cmdText = analyticsData.commandments_list[parseInt(cmdNum) - 1] || `Commandment ${cmdNum}`;
+                // Extract key idea from commandment text
+                return getCommandmentKeyIdea(cmdText, cmdNum);
+            });
+            const data = sortedCommandments.map(([,count]) => count);
+
+            commandmentsChart = new Chart(ctx, {
+                type: currentChartType,
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: 'Violations',
+                        data: data,
+                        backgroundColor: currentChartType === 'line'
+                            ? 'rgba(220, 53, 69, 0.2)'
+                            : 'rgba(220, 53, 69, 0.8)',
+                        borderColor: 'rgba(220, 53, 69, 1)',
+                        borderWidth: 2
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: true,
+                    aspectRatio: 2,
+                    scales: {
+                        y: {
+                            beginAtZero: true
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: true,
+                            position: 'top'
+                        }
+                    }
+                }
+            });
+        }
+
+        function renderAnalyticsDetails() {
+            if (!analyticsData.habit_details || !analyticsData.commandment_details) return;
+
+            let detailsHTML = '<h2>Detailed Breakdown</h2>';
+
+            // Top habits
+            const sortedHabits = Object.entries(analyticsData.habit_details)
+                .sort(([,a], [,b]) => b.total - a.total)
+                .slice(0, 5);
+
+            detailsHTML += '<h3>Top 5 Habit Violations</h3>';
+            sortedHabits.forEach(([habitNum, details]) => {
+                const habitText = analyticsData.habits_list[parseInt(habitNum) - 1] || `Habit ${habitNum}`;
+                detailsHTML += `
+                    <div class="habit-item">
+                        <div class="habit-title">${habitText}</div>
+                        <div class="violation-count">Total violations: ${details.total}</div>
+                        <div class="instances-list">
+                            Recent instances: ${details.instances.slice(0, 3).map(inst =>
+                                `${inst.date} - ${inst.context.substring(0, 100)}...`
+                            ).join('; ')}
+                        </div>
+                    </div>
+                `;
+            });
+
+            // Top commandments
+            const sortedCommandments = Object.entries(analyticsData.commandment_details)
+                .sort(([,a], [,b]) => b.total - a.total)
+                .slice(0, 5);
+
+            detailsHTML += '<h3>Top 5 Commandment Violations</h3>';
+            sortedCommandments.forEach(([cmdNum, details]) => {
+                const cmdText = analyticsData.commandments_list[parseInt(cmdNum) - 1] || `Commandment ${cmdNum}`;
+                detailsHTML += `
+                    <div class="commandment-item">
+                        <div class="commandment-title">${cmdText}</div>
+                        <div class="violation-count">Total violations: ${details.total}</div>
+                        <div class="instances-list">
+                            Recent instances: ${details.instances.slice(0, 3).map(inst =>
+                                `${inst.date} - ${inst.context.substring(0, 100)}...`
+                            ).join('; ')}
+                        </div>
+                    </div>
+                `;
+            });
+
+            document.getElementById('analytics-details').innerHTML = detailsHTML;
+        }
+
+        // Add event listener for character counting
+        document.addEventListener('DOMContentLoaded', function() {
+            init();
+
+            // Set up prompt editor event listener
+            const promptEditor = document.getElementById('prompt-editor');
+            if (promptEditor) {
+                promptEditor.addEventListener('input', updateCharCount);
+            }
+        });
+
+        // Initialize the application when DOM is loaded
+        // document.addEventListener('DOMContentLoaded', init);
+    </script>
+</body>
+</html>

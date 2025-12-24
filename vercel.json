@@ -15,9 +15,41 @@
     {
       "src": "api/auth.py",
       "use": "@vercel/python"
+    },
+    {
+      "src": "api/aggregations.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/reanalyze.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/analytics.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/prompts.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/batch_process.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/file_management.py",
+      "use": "@vercel/python"
+    },
+    {
+      "src": "api/processing_status.py",
+      "use": "@vercel/python"
     }
   ],
   "routes": [
+    {
+      "src": "/api/recordings/(.*)",
+      "dest": "api/recordings.py"
+    },
     {
       "src": "/api/recordings",
       "dest": "api/recordings.py"
@@ -33,6 +65,42 @@
     {
       "src": "/api/auth/(.*)",
       "dest": "api/auth.py"
+    },
+    {
+      "src": "/api/aggregations/(.*)",
+      "dest": "api/aggregations.py"
+    },
+    {
+      "src": "/api/recordings/(.*)/original-prompt",
+      "dest": "api/reanalyze.py"
+    },
+    {
+      "src": "/api/recordings/(.*)/reanalyze",
+      "dest": "api/reanalyze.py"
+    },
+    {
+      "src": "/api/recordings/(.*)/history",
+      "dest": "api/reanalyze.py"
+    },
+    {
+      "src": "/api/analytics/(.*)",
+      "dest": "api/analytics.py"
+    },
+    {
+      "src": "/api/prompts/(.*)",
+      "dest": "api/prompts.py"
+    },
+    {
+      "src": "/api/batch/(.*)",
+      "dest": "api/batch_process.py"
+    },
+    {
+      "src": "/api/files/(.*)",
+      "dest": "api/file_management.py"
+    },
+    {
+      "src": "/api/status/(.*)",
+      "dest": "api/processing_status.py"
     },
     {
       "src": "/(.*)",

@@ -106,21 +106,10 @@ class GeminiClient:
             return None
 
 def get_default_prompt():
-    """Get default analysis prompt"""
-    return '''다음 음성 파일을 분석하여 다음 형식으로 답변해주세요:
-
-(a) 간략한 요약
-(b) 핵심 아이디어
-(c) 드러난 고쳐야 할 습관
-(d) 위반한 계명
-(e) 잘 실천한 습관 및 계명
-(f) 성찰할 점
-(g) 타산지석
-(h) TODO 리스트
-(i) 추가할 만한 습관 및 계명
-(j) ADHD 코치에게 공유할 만한 힌트
-(k) 발견된 패턴 및 기타 도움이 될 만한 사항
-(l) 미래 모델을 위한 노트'''
+    """Get the complete default analysis prompt with all background and instructions"""
+    # Import from prompts.py to ensure consistency
+    from prompts import get_full_analysis_prompt
+    return get_full_analysis_prompt()
 
 @app.route('/api/analyze', methods=['POST'])
 def analyze_audio():
